@@ -5,7 +5,8 @@
   "functions": {
     "api/index.py": {
       "maxDuration": 30,
-      "includeFiles": "{artifacts/**,backend/**,ml/**}"
+      "includeFiles": "{artifacts/**,backend/**,ml/**}",
+      "excludeFiles": "{frontend/**,data/**,tests/**,**/*.pyc,**/__pycache__/**}"
     }
   },
   "rewrites": [

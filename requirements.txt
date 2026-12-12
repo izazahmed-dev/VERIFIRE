@@ -1,7 +1,7 @@
 # Slim production inference dependencies (~200 MB unzipped, fits Vercel 250 MB limit & Railway)
 # For local data pipeline, training, and tests, also run: pip install -r requirements-train.txt
 fastapi>=0.115.0
-uvicorn[standard]>=0.32.0
+uvicorn>=0.32.0
 pydantic>=2.10.0
 scikit-learn>=1.8.0
 scipy>=1.14.0
