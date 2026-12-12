@@ -1,0 +1,16 @@
+{
+  "name": "VERIFIRE — Job & Internship Fraud Forensics Engine",
+  "short_name": "VERIFIRE",
+  "description": "Local-ML job and internship fraud detection, 5-pillar explainability, and forensic document auditing.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0B0F17",
+  "theme_color": "#0B0F17",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

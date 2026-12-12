@@ -1,0 +1,23 @@
+# Core VERIFIRE runtime dependencies (zero external LLM or weight downloads)
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+pydantic>=2.10.0
+scikit-learn>=1.8.0
+scipy>=1.14.0
+numpy>=2.0.0
+pandas>=2.2.0
+polars>=1.20.0
+joblib>=1.4.0
+python-multipart>=0.0.18
+httpx>=0.27.0
+pillow>=11.0.0
+opencv-python-headless>=4.10.0
+pytest>=8.0.0
+adaption>=0.7.0
+
+# Optional enhancements (uncomment only if desired locally; code provides first-class zero-download fallbacks)
+# lightgbm>=4.5.0
+# shap>=0.46.0
+# pyarrow>=18.0.0
+# pytesseract>=0.3.13
+# rapidocr-onnxruntime>=1.4.0

@@ -1,0 +1,37 @@
+{
+  "updated_at": "2026-12-12T04:41:26.807321+00:00",
+  "configured": true,
+  "runs": [
+    {
+      "run_id": "c2f82ad6-28bc-4ab8-9a50-34fb35cb4a92",
+      "dataset_id": "de49fbb8-c610-45b2-8181-4570162522f7",
+      "model": "Qwen/Qwen3.6-35B-A3B",
+      "status": "running",
+      "created_at": "2026-12-12T01:57:51.221Z",
+      "best_win_rate": 0.3436,
+      "current_iteration": 3,
+      "max_iterations": 5
+    },
+    {
+      "run_id": "a54997b3-8598-4ed1-8709-4f8fbda5e3c8",
+      "dataset_id": "de49fbb8-c610-45b2-8181-4570162522f7",
+      "model": "google/gemma-4-31B-it",
+      "status": "succeeded",
+      "created_at": "2026-12-11T16:00:33.679Z",
+      "best_win_rate": 0.5718,
+      "current_iteration": 5,
+      "max_iterations": 5
+    },
+    {
+      "run_id": "d5bd3cd0-445d-45c6-8d94-55be0c5a61c7",
+      "dataset_id": "97f1203d-e0de-4576-a7ee-7e3ef8f97264",
+      "model": "Qwen/Qwen3.5-4B",
+      "status": "succeeded",
+      "created_at": "2026-12-11T15:46:23.498Z",
+      "best_win_rate": 0.0354,
+      "current_iteration": 3,
+      "max_iterations": 3
+    }
+  ],
+  "error": null
+}
