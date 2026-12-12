@@ -10,3 +10,4 @@ railway.toml
 IMPLEMENTATION_PLAN.md
 interactions.md
 requirements-train.txt
+artifacts/model_bundle.joblib

@@ -22,7 +22,11 @@ except ImportError:
     cv2 = None  # Optional in slim serverless deployments (Pillow handles validation)
 import numpy as np
 from fastapi import HTTPException
-from PIL import Image, UnidentifiedImageError
+try:
+    from PIL import Image, UnidentifiedImageError  # type: ignore[import-not-found]
+except ImportError:
+    Image = None  # type: ignore[assignment]
+    UnidentifiedImageError = OSError  # type: ignore[assignment,misc]
 
 MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB
 ALLOWED_FORMATS = {"PNG", "JPEG", "JPG", "WEBP", "BMP", "TIFF"}
@@ -123,6 +127,26 @@ def _inspect_opencv_stats(raw_bytes: bytes) -> tuple[int, int, float]:
     return int(width), int(height), mean_luma
 
 
+def _inspect_header_without_pil(raw_bytes: bytes, filename: str) -> tuple[str, int, int]:
+    """Validate image magic bytes and dimensions without Pillow."""
+    if raw_bytes.startswith(b"\x89PNG\r\n\x1a\n") and len(raw_bytes) >= 24 and raw_bytes[12:16] == b"IHDR":
+        width, height = struct.unpack(">II", raw_bytes[16:24])
+        return "PNG", int(width), int(height)
+    if raw_bytes.startswith(b"\xff\xd8\xff"):
+        return "JPEG", 0, 0
+    if raw_bytes.startswith(b"RIFF") and len(raw_bytes) >= 12 and raw_bytes[8:12] == b"WEBP":
+        return "WEBP", 0, 0
+    if raw_bytes.startswith(b"BM") and len(raw_bytes) >= 26:
+        width, height = struct.unpack("<ii", raw_bytes[18:26])
+        return "BMP", abs(int(width)), abs(int(height))
+    if raw_bytes.startswith((b"II*\x00", b"MM\x00*")):
+        return "TIFF", 0, 0
+    raise HTTPException(
+        status_code=400,
+        detail=f"Invalid or corrupt image file ({filename or 'upload'}): unrecognized header.",
+    )
+
+
 def extract_text_from_image_bytes(raw_bytes: bytes, filename: str = "") -> dict[str, Any]:
     """Validate uploaded image bytes and run local OCR or deterministic fallback."""
     if len(raw_bytes) > MAX_IMAGE_BYTES:
@@ -133,33 +157,37 @@ def extract_text_from_image_bytes(raw_bytes: bytes, filename: str = "") -> dict[
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="Uploaded image file is empty.")
 
-    # Step 1: Strict Pillow decode + verify
-    try:
-        with Image.open(io.BytesIO(raw_bytes)) as verify_img:
-            img_format = (verify_img.format or "UNKNOWN").upper()
-            verify_img.verify()
-    except (UnidentifiedImageError, OSError, ValueError) as exc:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Invalid or corrupt image file ({filename or 'upload'}): {exc}",
-        ) from exc
+    rgb_img: Any = None
+    if Image is not None:
+        # Step 1: Strict Pillow decode + verify
+        try:
+            with Image.open(io.BytesIO(raw_bytes)) as verify_img:
+                img_format = (verify_img.format or "UNKNOWN").upper()
+                verify_img.verify()
+        except (UnidentifiedImageError, OSError, ValueError) as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid or corrupt image file ({filename or 'upload'}): {exc}",
+            ) from exc
 
-    if img_format not in ALLOWED_FORMATS:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unsupported image format '{img_format}'. Expected PNG, JPEG, or WebP.",
-        )
+        if img_format not in ALLOWED_FORMATS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unsupported image format '{img_format}'. Expected PNG, JPEG, or WebP.",
+            )
 
-    # Step 2: Reopen to read dimensions and convert for OCR
-    try:
-        with Image.open(io.BytesIO(raw_bytes)) as img:
-            width, height = img.size
-            rgb_img = img.convert("RGB")
-    except (UnidentifiedImageError, OSError, ValueError) as exc:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Failed to decode image pixel stream ({filename or 'upload'}): {exc}",
-        ) from exc
+        # Step 2: Reopen to read dimensions and convert for OCR
+        try:
+            with Image.open(io.BytesIO(raw_bytes)) as img:
+                width, height = img.size
+                rgb_img = img.convert("RGB")
+        except (UnidentifiedImageError, OSError, ValueError) as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Failed to decode image pixel stream ({filename or 'upload'}): {exc}",
+            ) from exc
+    else:
+        img_format, width, height = _inspect_header_without_pil(raw_bytes, filename)
 
     # Step 3: OpenCV pixel validation & PNG embedded text chunk inspection
     cv_w, cv_h, _ = _inspect_opencv_stats(raw_bytes)

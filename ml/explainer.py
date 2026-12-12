@@ -10,12 +10,17 @@ Zero external LLM API calls or external model weight downloads.
 
 from __future__ import annotations
 
+import gzip
 import math
 from pathlib import Path
+import pickle
 import time
 from typing import Any
 
-import joblib
+try:
+    import joblib  # type: ignore[import-not-found]
+except ImportError:
+    joblib = None
 import numpy as np
 import re
 
@@ -159,6 +164,17 @@ def _eval_fast_branch_a(fast_a: dict[str, Any], text: str) -> tuple[float, list[
 
 
 def _prepare_runtime_caches(bundle: dict[str, Any]) -> None:
+    if "_pillar_feature_indices" not in bundle:
+        hybrid_names: list[str] = bundle["hybrid_feature_names"]
+        pillar_map: dict[str, str] = bundle["feature_pillar_map"]
+        bundle["_pillar_feature_indices"] = {
+            pname: [j for j, fname in enumerate(hybrid_names) if pillar_map[fname] == pname]
+            for pname in PILLAR_NAMES
+        }
+
+    if "branch_a_vectorizer" not in bundle or "branch_a_model" not in bundle:
+        return
+
     if "branch_a_feature_names" not in bundle:
         bundle["branch_a_feature_names"] = bundle["branch_a_vectorizer"].get_feature_names_out().tolist()
 
@@ -208,8 +224,75 @@ def _prepare_runtime_caches(bundle: dict[str, Any]) -> None:
         bundle["_shap_explainer"] = _shap.TreeExplainer(bundle["branch_b_model"])
 
 
+def _extract_fast_calibrator(bundle: dict[str, Any]) -> dict[str, Any] | None:
+    calibrator = bundle.get("calibrator")
+    branch_b = bundle.get("branch_b_model")
+    cal_classifiers = getattr(calibrator, "calibrated_classifiers_", None)
+    if not (cal_classifiers and len(cal_classifiers) == 1 and hasattr(cal_classifiers[0], "calibrators")):
+        return None
+    cal_obj = cal_classifiers[0].calibrators[0]
+    use_df = bool(hasattr(branch_b, "decision_function"))
+    if hasattr(cal_obj, "a_") and hasattr(cal_obj, "b_"):
+        return {
+            "kind": "sigmoid",
+            "a": float(cal_obj.a_),
+            "b": float(cal_obj.b_),
+            "use_decision_function": use_df,
+        }
+    if hasattr(cal_obj, "X_thresholds_") and hasattr(cal_obj, "y_thresholds_"):
+        return {
+            "kind": "isotonic",
+            "x": np.asarray(cal_obj.X_thresholds_, dtype=np.float64).tolist(),
+            "y": np.asarray(cal_obj.y_thresholds_, dtype=np.float64).tolist(),
+            "use_decision_function": use_df,
+        }
+    return None
+
+
+def export_runtime_bundle(
+    bundle: dict[str, Any],
+    output_path: str | Path = Path("artifacts/runtime_bundle.pkl.gz"),
+) -> Path:
+    """Export pure-Python/NumPy compiled inference bundle (zero sklearn/scipy/joblib deps)."""
+    _prepare_runtime_caches(bundle)
+    fast_cal = bundle.get("_fast_calibrator") or _extract_fast_calibrator(bundle)
+    if fast_cal is None:
+        raise ValueError("Cannot export runtime bundle without a supported calibrator.")
+    runtime_bundle: dict[str, Any] = {
+        "model_version": bundle["model_version"],
+        "backend_engine": bundle["backend_engine"],
+        "calibration_method": bundle["calibration_method"],
+        "feature_names": bundle["feature_names"],
+        "hybrid_feature_names": bundle["hybrid_feature_names"],
+        "feature_pillar_map": bundle["feature_pillar_map"],
+        "blend_alpha": float(bundle.get("blend_alpha", 1.0)),
+        "baseline_x": np.asarray(bundle["baseline_x"], dtype=np.float64),
+        "baseline_prob": float(bundle["baseline_prob"]),
+        "optimal_threshold": float(bundle["optimal_threshold"]),
+        "top_global_features": bundle.get("top_global_features", []),
+        "_fast_branch_a": bundle["_fast_branch_a"],
+        "_fast_forensic_only": bundle["_fast_forensic_only"],
+        "_fast_branch_b": bundle["_fast_branch_b"],
+        "_pillar_feature_indices": bundle["_pillar_feature_indices"],
+        "_fast_calibrator": fast_cal,
+    }
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(out, "wb") as f:
+        pickle.dump(runtime_bundle, f, protocol=pickle.HIGHEST_PROTOCOL)
+    return out
+
+
 def load_model_bundle(path: str | Path = Path("artifacts/model_bundle.joblib")) -> dict[str, Any]:
-    bundle: dict[str, Any] = joblib.load(path)
+    p = Path(path)
+    runtime_p = p if p.name.endswith(".pkl.gz") else p.with_name("runtime_bundle.pkl.gz")
+    if runtime_p.exists() and (joblib is None or not p.exists() or p.name.endswith(".pkl.gz")):
+        with gzip.open(runtime_p, "rb") as f:
+            bundle: dict[str, Any] = pickle.load(f)
+        return bundle
+    if joblib is None:
+        raise RuntimeError(f"joblib is unavailable and {runtime_p} was not found.")
+    bundle = joblib.load(p)
     _prepare_runtime_caches(bundle)
     return bundle
 
@@ -672,9 +755,9 @@ def analyze_posting(bundle: dict[str, Any], posting: dict[str, Any] | Any) -> di
     x_list = x_list_fo + [nlp_prob]
     n_features = len(x_list)
 
-    branch_b = bundle["branch_b_model"]
-    forensic_only = bundle["forensic_only_model"]
-    calibrator = bundle["calibrator"]
+    branch_b = bundle.get("branch_b_model")
+    forensic_only = bundle.get("forensic_only_model")
+    calibrator = bundle.get("calibrator")
     engine_name = str(bundle["backend_engine"])
 
     fast_fo = bundle.get("_fast_forensic_only")
@@ -745,17 +828,26 @@ def analyze_posting(bundle: dict[str, Any], posting: dict[str, Any] | Any) -> di
             pillar_contribs[pillar_map[fname]] += float(phi[j])
 
     # Fast calibration from already-computed hybrid_prob/logit_x (avoids redundant branch_b forward pass)
-    cal_classifiers = getattr(calibrator, "calibrated_classifiers_", None)
-    if cal_classifiers and len(cal_classifiers) == 1 and hasattr(cal_classifiers[0], "calibrators"):
-        cal_input = logit_x if hasattr(branch_b, "decision_function") else hybrid_prob
-        cal_obj = cal_classifiers[0].calibrators[0]
-        if hasattr(cal_obj, "a_") and hasattr(cal_obj, "b_"):
-            raw_cal_out = 1.0 / (1.0 + math.exp(float(cal_obj.a_) * cal_input + float(cal_obj.b_)))
+    fast_cal = bundle.get("_fast_calibrator")
+    if fast_cal is not None:
+        cal_input = logit_x if fast_cal["use_decision_function"] else hybrid_prob
+        if fast_cal["kind"] == "sigmoid":
+            raw_cal_out = 1.0 / (1.0 + math.exp(fast_cal["a"] * cal_input + fast_cal["b"]))
         else:
-            raw_cal_out = cal_obj.predict(np.array([cal_input], dtype=np.float64))[0]
+            raw_cal_out = float(np.interp(cal_input, fast_cal["x"], fast_cal["y"]))
         branch_b_cal = float(np.clip(raw_cal_out, 0.002, 0.998))
     else:
-        branch_b_cal = float(np.clip(calibrator.predict_proba(np.asarray(x_list, dtype=np.float64).reshape(1, -1))[:, 1][0], 0.002, 0.998))
+        cal_classifiers = getattr(calibrator, "calibrated_classifiers_", None)
+        if cal_classifiers and len(cal_classifiers) == 1 and hasattr(cal_classifiers[0], "calibrators"):
+            cal_input = logit_x if hasattr(branch_b, "decision_function") else hybrid_prob
+            cal_obj = cal_classifiers[0].calibrators[0]
+            if hasattr(cal_obj, "a_") and hasattr(cal_obj, "b_"):
+                raw_cal_out = 1.0 / (1.0 + math.exp(float(cal_obj.a_) * cal_input + float(cal_obj.b_)))
+            else:
+                raw_cal_out = cal_obj.predict(np.array([cal_input], dtype=np.float64))[0]
+            branch_b_cal = float(np.clip(raw_cal_out, 0.002, 0.998))
+        else:
+            branch_b_cal = float(np.clip(calibrator.predict_proba(np.asarray(x_list, dtype=np.float64).reshape(1, -1))[:, 1][0], 0.002, 0.998))
 
     blend_alpha = float(bundle.get("blend_alpha", 1.0))
     calibrated_prob = float(np.clip(blend_alpha * branch_b_cal + (1.0 - blend_alpha) * nlp_prob, 0.002, 0.998))
