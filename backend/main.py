@@ -74,9 +74,10 @@ def _init_app_state(app: FastAPI) -> None:
     app.state.live_inference_ms = 0.0
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    _init_app_state(app)
+def _load_artifacts_into_state(app: FastAPI) -> None:
+    if getattr(app.state, "_artifacts_attempted", False) and getattr(app.state, "model_loaded", False):
+        return
+    app.state._artifacts_attempted = True
     bundle_path = _resolve_artifact_path("VERIFIRE_MODEL_PATH", DEFAULT_BUNDLE_PATH)
     metrics_path = _resolve_artifact_path("VERIFIRE_METRICS_PATH", DEFAULT_METRICS_PATH)
 
@@ -87,7 +88,6 @@ async def lifespan(app: FastAPI):
         app.state.model_version = str(bundle.get("model_version", "verifire-hybrid-v1.0"))
         app.state.engine = str(bundle.get("backend_engine", "HistGradientBoostingClassifier"))
 
-        # Warmup pass so timed endpoints reflect warm inference latency
         presets = get_presets()
         warmup_posting = presets[0].posting.model_dump()
         _ = analyze_posting(bundle, warmup_posting)
@@ -103,6 +103,11 @@ async def lifespan(app: FastAPI):
     except FileNotFoundError:
         app.state.metrics = None
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    _init_app_state(app)
+    _load_artifacts_into_state(app)
     yield
 
 
@@ -193,6 +198,8 @@ async def security_rate_limit_and_logging(request: Request, call_next: Any) -> A
 
 def _require_model(request: Request) -> dict[str, Any]:
     if not getattr(request.app.state, "model_loaded", False) or getattr(request.app.state, "model_bundle", None) is None:
+        _load_artifacts_into_state(request.app)
+    if not getattr(request.app.state, "model_loaded", False) or getattr(request.app.state, "model_bundle", None) is None:
         raise HTTPException(
             status_code=503,
             detail="Model artifacts are not loaded. Run 'python -m ml.train' to generate artifacts.",
@@ -203,6 +210,8 @@ def _require_model(request: Request) -> dict[str, Any]:
 @app.get("/api/health", response_model=HealthResponse)
 @app.get("/healthz", response_model=HealthResponse, include_in_schema=False)
 def health(request: Request) -> HealthResponse:
+    if not getattr(request.app.state, "model_loaded", False):
+        _load_artifacts_into_state(request.app)
     ocr_available, ocr_engine = get_ocr_status()
     return HealthResponse(
         status="ok",

@@ -1,0 +1,7 @@
+# Additional dependencies for data pipeline, training, Adaption SDK, and pytest
+-r requirements.txt
+pandas>=2.2.0
+polars>=1.20.0
+opencv-python-headless>=4.10.0
+pytest>=8.0.0
+adaption>=0.7.0

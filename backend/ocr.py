@@ -16,7 +16,10 @@ import struct
 import zlib
 from typing import Any
 
-import cv2
+try:
+    import cv2  # type: ignore[import-not-found]
+except ImportError:
+    cv2 = None  # Optional in slim serverless deployments (Pillow handles validation)
 import numpy as np
 from fastapi import HTTPException
 from PIL import Image, UnidentifiedImageError
@@ -108,7 +111,9 @@ def _extract_png_text_chunks(raw_bytes: bytes) -> str:
 
 
 def _inspect_opencv_stats(raw_bytes: bytes) -> tuple[int, int, float]:
-    """Decode image via OpenCV to confirm pixel integrity and compute basic stats."""
+    """Decode image via OpenCV when available to confirm pixel integrity."""
+    if cv2 is None:
+        return 0, 0, 0.0
     arr = np.frombuffer(raw_bytes, dtype=np.uint8)
     mat = cv2.imdecode(arr, cv2.IMREAD_COLOR)
     if mat is None or mat.size == 0:

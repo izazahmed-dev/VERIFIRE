@@ -77,13 +77,19 @@ VERIFIRE never calls cloud vision APIs or downloads OCR weights at runtime:
 - **Python**: 3.11+ (verified on Python 3.13.14)
 - **Node.js**: 20+ / npm 10+ (verified on Node v25.4.0, npm 11.8.0)
 
-Install Python runtime & test dependencies:
+Install slim production runtime dependencies (fits within Vercel's 250 MB serverless bundle limit):
 
 ```powershell
 pip install -r requirements.txt
 ```
 
-> Note: `lightgbm`, `shap`, `pyarrow`, `pytesseract`, and `rapidocr-onnxruntime` are intentionally commented out as optional in `requirements.txt`. Parquet I/O uses `polars` natively, GBDT uses `HistGradientBoostingClassifier` when `lightgbm` is absent, and local explanations use the vectorized symmetric log-odds engine.
+To also run local data generation, model training, Adaption pipelines, or pytest:
+
+```powershell
+pip install -r requirements-train.txt
+```
+
+> Note: `lightgbm`, `shap`, `pyarrow`, `pytesseract`, and `rapidocr-onnxruntime` are intentionally optional. Production inference uses `scikit-learn` (`HistGradientBoostingClassifier`), `scipy`, `numpy`, and Pillow, while local explanations use the vectorized symmetric log-odds engine. On Vercel, [`vercel.json`](vercel.json) builds `frontend/dist` and routes `/api/*` and `/healthz` to [`api/index.py`](api/index.py).
 
 ---
 
